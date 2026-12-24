@@ -114,7 +114,7 @@ cp keystore.properties.example keystore.properties   # 填 keystore 路径与密
 - 原生 `<select>` 全部替换成自定义选择器（手机底部抽屉 / 桌面居中卡片），Android WebView 里不再弹系统弹窗：切换团、关联成员、手动配对、加入赛季
 - 安全区：Capacitor SystemBars 在 edge-to-edge 下注入 `--safe-area-inset-*`，CSS 用 `--safe-top / --safe-bottom` 适配状态栏与手势条
 - 系统返回手势：`MainActivity` 用 `OnBackPressedDispatcher`，WebView 有历史就 `goBack()`（hash 路由），没有才交给系统退出
-- 应用内更新：`UpdaterPlugin.java`（Capacitor 原生插件）——只接受本仓库 Release 的 https 地址，跟随重定向下载 APK 到 `cacheDir/updates/`，校验 packageName 后经 FileProvider 拉起系统安装器；JS 轮询 `progress()` 更新进度条；Android 8+ 自动跳转「安装未知应用」授权页；网页版没有该插件，按钮变为跳转发布页
+- 应用内更新：`UpdaterPlugin.java`（Capacitor 原生插件）——只接受本仓库 Release 的 https 地址；先走 `github.com/…/releases/download/…`，失败时自动换备用源 `api.github.com/…/releases/assets/…`（`Accept: application/octet-stream` → 302 到 release-assets CDN，适合 github.com 直连受限的网络）；跟随重定向下载 APK 到 `cacheDir/updates/`，校验 packageName 后经 FileProvider 拉起系统安装器；JS 轮询 `progress()` 更新进度条（备用源会显示「· 备用源」）；Android 8+ 自动跳转「安装未知应用」授权页；都失败时可打开发布页用浏览器下载；网页版没有该插件，按钮直接跳发布页
 - 名册在 ≤640px 宽度下改为卡片列表（长名字不换行）；顶栏/侧栏在窄屏折叠
 
 **数据模型**

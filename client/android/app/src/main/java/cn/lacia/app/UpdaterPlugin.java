@@ -20,14 +20,21 @@ import java.io.File;
 import java.io.FileOutputStream;
 import java.io.InputStream;
 import java.net.HttpURLConnection;
+import java.net.SocketTimeoutException;
 import java.net.URL;
+import java.net.UnknownHostException;
+
+import javax.net.ssl.SSLException;
 
 /**
  * 应用内更新：从 GitHub Releases 下载 APK，校验后拉起系统安装器。
  *
  * JS 端（app.js）经 window.Capacitor.nativePromise('Updater', ...) 调用：
- *   install({ url })   下载并拉起安装器（url 只接受本仓库 release 的 https 地址）
- *   progress()         轮询进度：{ state: idle|downloading|done|error, percent, received, total }
+ *   install({ url, fallbackUrl? })  下载并拉起安装器；
+ *       url          GitHub release 下载地址（github.com/…/releases/download/…）
+ *       fallbackUrl  主地址失败时自动重试的备用地址（api.github.com/…/releases/assets/…，会 302 到 release-assets CDN）
+ *       只接受本仓库 release 的 https 地址
+ *   progress()  轮询进度：{ state: idle|downloading|done|error, percent, received, total, source }
  */
 @CapacitorPlugin(name = "Updater")
 public class UpdaterPlugin extends Plugin {
@@ -36,6 +43,7 @@ public class UpdaterPlugin extends Plugin {
     private static final int MAX_REDIRECTS = 5;
     private static final String[] ALLOWED_PREFIXES = {
         "https://github.com/cqiang102/stzb-hr-archive/",
+        "https://api.github.com/repos/cqiang102/stzb-hr-archive/releases/assets/",
         "https://objects.githubusercontent.com/",
         "https://release-assets.githubusercontent.com/",
     };
@@ -44,12 +52,18 @@ public class UpdaterPlugin extends Plugin {
     private volatile int percent = 0;
     private volatile long received = 0;
     private volatile long total = 0;
+    private volatile int source = 0; // 0 主地址，1 备用地址
     private volatile String lastError = null;
 
     @PluginMethod
     public void install(PluginCall call) {
         final String url = call.getString("url");
+        final String fallbackUrl = call.getString("fallbackUrl");
         if (url == null || !isAllowedUrl(url)) {
+            call.reject("不支持的更新地址");
+            return;
+        }
+        if (fallbackUrl != null && !fallbackUrl.isEmpty() && !isAllowedUrl(fallbackUrl)) {
             call.reject("不支持的更新地址");
             return;
         }
@@ -74,12 +88,28 @@ public class UpdaterPlugin extends Plugin {
                     out.delete();
 
                 state = "downloading";
-                percent = 0;
-                received = 0;
-                total = 0;
+                source = 0;
+                resetProgress();
                 lastError = null;
 
-                download(url, out);
+                try {
+                    download(url, out);
+                } catch (Exception first) {
+                    String err1 = friendly(first);
+                    if (fallbackUrl == null || fallbackUrl.isEmpty() || fallbackUrl.equals(url)) {
+                        throw new IllegalStateException(err1);
+                    }
+                    // 主地址失败（常见：github.com 直连被拦）→ 换备用源再试一次
+                    if (out.exists()) //noinspection ResultOfMethodCallIgnored
+                        out.delete();
+                    resetProgress();
+                    source = 1;
+                    try {
+                        download(fallbackUrl, out);
+                    } catch (Exception second) {
+                        throw new IllegalStateException("主地址：" + err1 + "；备用地址：" + friendly(second));
+                    }
+                }
 
                 // 校验下载到的确实是本应用的安装包，避免装错东西
                 PackageManager pm = getContext().getPackageManager();
@@ -93,6 +123,7 @@ public class UpdaterPlugin extends Plugin {
                 JSObject ret = new JSObject();
                 ret.put("ok", true);
                 ret.put("size", out.length());
+                ret.put("source", source);
                 ret.put("versionCode", Build.VERSION.SDK_INT >= 28 ? info.getLongVersionCode() : info.versionCode);
                 call.resolve(ret);
             } catch (Exception e) {
@@ -110,8 +141,15 @@ public class UpdaterPlugin extends Plugin {
         ret.put("percent", percent);
         ret.put("received", received);
         ret.put("total", total);
+        ret.put("source", source);
         if (lastError != null) ret.put("error", lastError);
         call.resolve(ret);
+    }
+
+    private void resetProgress() {
+        percent = 0;
+        received = 0;
+        total = 0;
     }
 
     private boolean isAllowedUrl(String url) {
@@ -121,7 +159,7 @@ public class UpdaterPlugin extends Plugin {
         return false;
     }
 
-    /** 跟随重定向下载（GitHub release 资产会 302 到 objects.githubusercontent.com） */
+    /** 跟随重定向下载（GitHub release 资产会 302 到 release-assets / objects.githubusercontent.com） */
     private void download(String urlStr, File out) throws Exception {
         URL url = new URL(urlStr);
         for (int hop = 0; hop <= MAX_REDIRECTS; hop++) {
@@ -129,9 +167,10 @@ public class UpdaterPlugin extends Plugin {
             HttpURLConnection conn = (HttpURLConnection) url.openConnection();
             conn.setInstanceFollowRedirects(false);
             conn.setConnectTimeout(15000);
-            conn.setReadTimeout(30000);
+            conn.setReadTimeout(45000);
             conn.setRequestProperty("User-Agent", "stzb-hr-archive-updater");
-            conn.setRequestProperty("Accept", "application/vnd.github+json, application/octet-stream, */*");
+            // API 资产地址必须用 Accept: application/octet-stream 才会 302 到文件；普通下载地址不限制
+            conn.setRequestProperty("Accept", "api.github.com".equalsIgnoreCase(url.getHost()) ? "application/octet-stream" : "*/*");
             int code = conn.getResponseCode();
             if (code == 301 || code == 302 || code == 303 || code == 307 || code == 308) {
                 String loc = conn.getHeaderField("Location");
@@ -164,6 +203,14 @@ public class UpdaterPlugin extends Plugin {
             return;
         }
         throw new IllegalStateException("重定向次数过多");
+    }
+
+    private String friendly(Exception e) {
+        if (e instanceof SocketTimeoutException) return "请求超时（网络较慢或被拦截）";
+        if (e instanceof UnknownHostException) return "域名解析失败（请检查网络）";
+        if (e instanceof SSLException) return "TLS 握手失败（网络可能被干扰）";
+        String m = e.getMessage();
+        return m == null || m.isEmpty() ? e.getClass().getSimpleName() : m;
     }
 
     private void launchInstaller(File apk) {

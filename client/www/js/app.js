@@ -1297,7 +1297,8 @@ actions['check-update'] = async () => {
   const assets = (rel && rel.assets) || [];
   const apk = assets.find((a) => a && /\.apk$/i.test(a.name || ''));
   const bridge = updaterBridge();
-  const canInstall = !!(bridge && apk && apk.browser_download_url);
+  const apkUrl = apk && (apk.browser_download_url || apk.url);
+  const canInstall = !!(bridge && apk && apkUrl);
   const sizeMb = apk && apk.size ? (apk.size / 1048576).toFixed(1) + ' MB' : '';
   const notes = String(rel.body || '').trim();
   openModal(
@@ -1342,14 +1343,16 @@ function startUpdate(version, apk, bridge) {
         const r = document.getElementById('upd-pct');
         if (r) {
           const got = p.total ? `（${(p.received / 1048576).toFixed(1)} / ${(p.total / 1048576).toFixed(1)} MB）` : '';
-          r.textContent = `下载中 ${p.percent || 0}%${got}`;
+          r.textContent = `下载中 ${p.percent || 0}%${got}${p.source === 1 ? ' · 备用源' : ''}`;
         }
       }
     } catch (e) {
       /* ignore */
     }
   }, 350);
-  bridge('install', { url: apk.browser_download_url })
+  const primaryUrl = apk.browser_download_url || apk.url;
+  const fallbackUrl = apk.url && apk.url !== primaryUrl ? apk.url : null;
+  bridge('install', fallbackUrl ? { url: primaryUrl, fallbackUrl } : { url: primaryUrl })
     .then(() => {
       clearInterval(poll);
       setBar(100);
@@ -1366,6 +1369,7 @@ function startUpdate(version, apk, bridge) {
       openModal(
         `<h3>更新失败</h3>
          <div class="upd-msg">${esc(msg)}</div>
+         <div class="m-tip">如果一直下载失败，可以 <a href="${GH_RELEASES_PAGE}" target="_blank" rel="noopener">打开发布页</a> 用浏览器下载安装包。</div>
          <div class="m-actions">
            <button class="btn btn-ghost" data-act="close-modal">关闭</button>
            <button class="btn btn-primary" id="upd-retry">重试</button>

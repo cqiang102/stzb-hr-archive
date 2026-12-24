@@ -388,6 +388,7 @@ def main():
                     "name": "stzb-hr-archive-v9.9.9.apk",
                     "size": 34000000,
                     "browser_download_url": "https://github.com/cqiang102/stzb-hr-archive/releases/download/v9.9.9/stzb-hr-archive-v9.9.9.apk",
+                    "url": "https://api.github.com/repos/cqiang102/stzb-hr-archive/releases/assets/933192960",
                 }
             ],
         }
@@ -426,7 +427,7 @@ def main():
         print("\n[C1] 应用内更新（Android 原生桥 mock：进度轮询 + 调起安装）")
         UPD_JS = """
 window.__TUANBU_DISABLE_PPOCR = true;
-window.__upd = { pct: 50, installing: false, calls: [], installUrl: '' };
+window.__upd = { pct: 50, installing: false, calls: [], installUrl: '', installOpts: null };
 window.Capacitor = {
   PluginHeaders: [{ name: 'MlkitOcr' }, { name: 'Updater' }],
   nativePromise: function (plugin, method, opts) {
@@ -436,6 +437,7 @@ window.Capacitor = {
     }
     if (plugin === 'Updater' && method === 'install') {
       window.__upd.installUrl = opts && opts.url;
+      window.__upd.installOpts = opts || {};
       window.__upd.installing = true;
       return new Promise(function (resolve) {
         window.__upd.pct = 75;
@@ -468,6 +470,10 @@ window.Capacitor = {
         check(
             page3.evaluate("() => window.__upd.installUrl") == "https://github.com/cqiang102/stzb-hr-archive/releases/download/v9.9.9/stzb-hr-archive-v9.9.9.apk",
             "调起原生 Updater.install，URL 为 Release APK 地址",
+        )
+        check(
+            page3.evaluate("() => window.__upd.installOpts && window.__upd.installOpts.fallbackUrl") == "https://api.github.com/repos/cqiang102/stzb-hr-archive/releases/assets/933192960",
+            "同时传备用下载地址（api.github.com release asset，主地址被拦时自动重试）",
         )
         check(page3.evaluate("() => window.__upd.calls.filter((c) => c === 'Updater.progress').length") >= 1, "JS 轮询原生 progress 更新进度")
         check(True, "下载完成：关闭进度框并提示到系统界面安装")
