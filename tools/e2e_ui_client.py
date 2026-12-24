@@ -377,9 +377,102 @@ def main():
         page.wait_for_selector(".empty .em-title")
         check(page.locator(".season-card").count() == 0, "删除手机测试团后自动切到剩下的团「第二团」（无赛季）")
 
+        print("\n[A8] 检查更新（GitHub Releases API mock，网页版路径）")
+        API_GL = "https://api.github.com/repos/cqiang102/stzb-hr-archive/releases/latest"
+        rel_new = {
+            "tag_name": "v9.9.9",
+            "name": "v9.9.9",
+            "body": "- 新增：多团切换\n- 修复：赛季备注偶发丢失",
+            "assets": [
+                {
+                    "name": "stzb-hr-archive-v9.9.9.apk",
+                    "size": 34000000,
+                    "browser_download_url": "https://github.com/cqiang102/stzb-hr-archive/releases/download/v9.9.9/stzb-hr-archive-v9.9.9.apk",
+                }
+            ],
+        }
+        foot = page.locator(".app-foot").inner_text()
+        check("v1.1.0" in foot and "检查更新" in foot, "赛季页底部显示版本号与「检查更新」入口", foot)
+        page.route(API_GL, lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(rel_new)))
+        page.click('[data-act="check-update"]')
+        page.wait_for_function("() => document.querySelector('.modal')?.textContent.includes('发现新版本 v9.9.9')", timeout=15000)
+        mt = page.locator(".modal").inner_text()
+        check("多团切换" in mt and "前往下载" in mt, "检查更新：发现新版本，展示更新说明与「前往下载」（网页版）", mt.replace("\n", " ")[:90])
+        check(page.locator('.modal a[href*="/releases/latest"]').count() == 1, "网页版：前往下载链接指向 GitHub Releases")
+        page.wait_for_timeout(250)
+        shot(page, "c14_update_available_mobile")
+        page.click(".modal .btn-ghost")
+        page.unroute(API_GL)
+        page.route(API_GL, lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps({"tag_name": "v1.1.0", "assets": []})))
+        page.click('[data-act="check-update"]')
+        page.wait_for_function("() => document.querySelector('.modal')?.textContent.includes('已是最新版本')", timeout=15000)
+        check(True, "检查更新：当前已是最新版本 v1.1.0")
+        page.click(".modal .btn-primary")
+        page.unroute(API_GL)
+        page.route(API_GL, lambda route: route.abort())
+        page.click('[data-act="check-update"]')
+        page.wait_for_function("() => document.querySelector('.modal')?.textContent.includes('检查失败')", timeout=15000)
+        check(page.locator('.modal a[href*="/releases/latest"]').count() == 1, "检查更新失败：提示 + 打开发布页兜底")
+        page.click(".modal .btn-ghost")
+        page.unroute(API_GL)
+        # 上面故意 route.abort() 模拟断网，浏览器会打一条 net::ERR_FAILED 的 console 错误，不算 JS 报错
+        errors[:] = [e for e in errors if "net::ERR_FAILED" not in e]
+
         check(len(errors) == 0, f"A 流程全程无 JS 报错（{len(errors)} 条）", " | ".join(errors[:3]))
         check(len(bad) == 0, f"A 流程无 4xx/5xx 请求（{len(bad)} 条）", " | ".join(bad[:3]))
         ctx.close()
+
+        # ================= C. 应用内更新（Android 原生 Updater 插件 mock） =================
+        print("\n[C1] 应用内更新（Android 原生桥 mock：进度轮询 + 调起安装）")
+        UPD_JS = """
+window.__TUANBU_DISABLE_PPOCR = true;
+window.__upd = { pct: 50, installing: false, calls: [], installUrl: '' };
+window.Capacitor = {
+  PluginHeaders: [{ name: 'MlkitOcr' }, { name: 'Updater' }],
+  nativePromise: function (plugin, method, opts) {
+    window.__upd.calls.push(plugin + '.' + method);
+    if (plugin === 'Updater' && method === 'progress') {
+      return Promise.resolve({ state: window.__upd.installing ? 'downloading' : 'idle', percent: window.__upd.pct, received: 17000000, total: 34000000 });
+    }
+    if (plugin === 'Updater' && method === 'install') {
+      window.__upd.installUrl = opts && opts.url;
+      window.__upd.installing = true;
+      return new Promise(function (resolve) {
+        window.__upd.pct = 75;
+        setTimeout(function () { window.__upd.pct = 100; window.__upd.installing = false; resolve({ ok: true, size: 34000000 }); }, 1100);
+      });
+    }
+    return Promise.reject(new Error('unknown plugin'));
+  }
+};
+"""
+        ctx3 = browser.new_context(viewport={"width": 412, "height": 915}, device_scale_factor=2, locale="zh-CN", has_touch=True)
+        ctx3.add_init_script(UPD_JS)
+        page3 = ctx3.new_page()
+        page3.set_default_timeout(25000)
+        errs3 = []
+        page3.on("pageerror", lambda e: errs3.append(str(e)))
+        page3.route(API_GL, lambda route: route.fulfill(status=200, content_type="application/json", body=json.dumps(rel_new)))
+        page3.goto(BASE + "/#/seasons", wait_until="networkidle")
+        page3.wait_for_selector(".welcome")
+        check("检查更新" in page3.locator(".app-foot").inner_text() and "v1.1.0" in page3.locator(".app-foot").inner_text(), "欢迎页底部也有版本号与「检查更新」")
+        page3.click('[data-act="check-update"]')
+        page3.wait_for_function("() => document.querySelector('.modal')?.textContent.includes('发现新版本 v9.9.9')", timeout=15000)
+        check(page3.locator("#upd-go").count() == 1, "Android 原生环境：显示「下载并安装」按钮（非跳转链接）")
+        page3.click("#upd-go")
+        page3.wait_for_function("() => document.querySelector('#upd-pct')?.textContent.includes('下载中')", timeout=10000)
+        check(page3.locator(".upd-bar").count() == 1, "下载进度模态框出现（进度条 + 百分比）")
+        page3.wait_for_timeout(500)
+        page3.screenshot(path=os.path.join(SHOTS, "c15_update_progress_mobile.png"))
+        page3.wait_for_function("() => document.querySelector('#toast-wrap')?.textContent.includes('更新包已下载') && !document.querySelector('.modal')", timeout=15000)
+        check(
+            page3.evaluate("() => window.__upd.installUrl") == "https://github.com/cqiang102/stzb-hr-archive/releases/download/v9.9.9/stzb-hr-archive-v9.9.9.apk",
+            "调起原生 Updater.install，URL 为 Release APK 地址",
+        )
+        check(page3.evaluate("() => window.__upd.calls.filter((c) => c === 'Updater.progress').length") >= 1, "JS 轮询原生 progress 更新进度")
+        check(True, "下载完成：关闭进度框并提示到系统界面安装")
+        check(len(errs3) == 0, f"C 流程无 JS 报错（{len(errs3)} 条）", " | ".join(errs3[:2]))
+        ctx3.close()
 
         # ================= B. 桌面浏览器（无 Capacitor，PP-OCR Web 引擎） =================
         print("\n[B1] 桌面浏览器：PP-OCR 浏览器端识别 → 建档")

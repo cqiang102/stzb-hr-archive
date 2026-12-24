@@ -193,6 +193,51 @@ function dateRange(s) {
   return parts.length ? parts.join(' ~ ') : '未设日期';
 }
 
+/* ---------------- 版本与更新（GitHub Releases） ---------------- */
+const APP_VERSION = '1.1.0';
+const GH_REPO = 'cqiang102/stzb-hr-archive';
+const GH_LATEST_API = 'https://api.github.com/repos/' + GH_REPO + '/releases/latest';
+const GH_RELEASES_PAGE = 'https://github.com/' + GH_REPO + '/releases/latest';
+
+function cmpVersion(a, b) {
+  const pa = String(a || '0').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+  const pb = String(b || '0').replace(/^v/i, '').split('.').map((x) => parseInt(x, 10) || 0);
+  for (let i = 0; i < Math.max(pa.length, pb.length, 3); i++) {
+    const d = (pa[i] || 0) - (pb[i] || 0);
+    if (d !== 0) return d > 0 ? 1 : -1;
+  }
+  return 0;
+}
+
+/* Android App（Capacitor WebView）里有原生 Updater 插件；纯网页没有 → 走发布页下载 */
+function updaterBridge() {
+  const C = window.Capacitor;
+  if (!C || typeof C.nativePromise !== 'function') return null;
+  if (Array.isArray(C.PluginHeaders) && !C.PluginHeaders.some((h) => h && h.name === 'Updater')) return null;
+  return (method, opts) => C.nativePromise('Updater', method, opts || {});
+}
+
+async function fetchLatestRelease() {
+  if (typeof fetch !== 'function') throw new Error('当前环境不支持联网检查');
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 12000);
+  try {
+    const res = await fetch(GH_LATEST_API, {
+      headers: { Accept: 'application/vnd.github+json' },
+      cache: 'no-store',
+      signal: ctrl.signal,
+    });
+    if (!res.ok) throw new Error('HTTP ' + res.status);
+    return await res.json();
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+function versionFooterHtml() {
+  return `<div class="app-foot">率土人事档案 v${esc(APP_VERSION)} · <button type="button" class="link-btn" data-act="check-update">检查更新</button></div>`;
+}
+
 /* ---------------- 状态 ---------------- */
 const state = {
   health: null,
@@ -373,6 +418,7 @@ function renderWelcome() {
     </div>
     <div style="margin-top:12px;color:var(--ink-3);font-size:12px">数据保存在本机 · 离线运行</div>
     <div style="margin-top:14px"><button class="btn btn-ghost btn-sm" data-act="import-data">已有备份？导入恢复</button></div>
+    ${versionFooterHtml()}
   </div>`;
 }
 
@@ -403,7 +449,8 @@ function renderSeasonsView() {
           <div class="em-sub">先添加一个赛季（如 S1），然后导入该赛季的成员截图</div>
           <div style="margin-top:16px"><button class="btn btn-primary" data-act="open-add-season">＋ 添加第一个赛季</button></div>
         </div>`
-  }`;
+  }
+  ${versionFooterHtml()}`;
 }
 
 function seasonCardHtml(s) {
@@ -1206,6 +1253,128 @@ document.addEventListener('keydown', (e) => {
   }
   if (e.key === 'Escape') closeModal();
 });
+
+/* ---------------- 检查更新（GitHub Releases） ---------------- */
+actions['check-update'] = async () => {
+  openModal(
+    `<h3>检查更新</h3>
+     <div class="upd-box"><span class="upd-spin"></span><span>正在连接 GitHub 检查更新…</span></div>
+     <div class="m-actions"><button class="btn btn-ghost" data-act="close-modal">关闭</button></div>`
+  );
+  let rel;
+  try {
+    rel = await fetchLatestRelease();
+  } catch (e) {
+    const why = e && e.name === 'AbortError' ? '请求超时' : (e && e.message) || String(e);
+    openModal(
+      `<h3>检查更新</h3>
+       <div class="upd-msg">检查失败：连不上 GitHub（${esc(why)}）</div>
+       <div class="m-tip">当前版本 v${esc(APP_VERSION)}。可以稍后再试，或直接打开发布页手动下载安装。</div>
+       <div class="m-actions">
+         <button class="btn btn-ghost" data-act="close-modal">知道了</button>
+         <a class="btn btn-primary" href="${GH_RELEASES_PAGE}" target="_blank" rel="noopener">打开发布页</a>
+       </div>`
+    );
+    return;
+  }
+  const latest = String((rel && rel.tag_name) || '').replace(/^v/i, '');
+  if (!latest) {
+    toast('检查更新失败：返回数据异常', 'err');
+    closeModal();
+    return;
+  }
+  if (cmpVersion(latest, APP_VERSION) <= 0) {
+    openModal(
+      `<h3>已是最新版本</h3>
+       <div class="upd-msg">当前版本 v${esc(APP_VERSION)}，已经是最新的了。</div>
+       <div class="m-actions">
+         <a class="btn btn-ghost" href="${GH_RELEASES_PAGE}" target="_blank" rel="noopener">打开发布页</a>
+         <button class="btn btn-primary" data-act="close-modal">好的</button>
+       </div>`
+    );
+    return;
+  }
+  const assets = (rel && rel.assets) || [];
+  const apk = assets.find((a) => a && /\.apk$/i.test(a.name || ''));
+  const bridge = updaterBridge();
+  const canInstall = !!(bridge && apk && apk.browser_download_url);
+  const sizeMb = apk && apk.size ? (apk.size / 1048576).toFixed(1) + ' MB' : '';
+  const notes = String(rel.body || '').trim();
+  openModal(
+    `<h3>发现新版本 v${esc(latest)}</h3>
+     <div class="upd-ver">当前 v${esc(APP_VERSION)} → 最新 v${esc(latest)}</div>
+     ${notes ? `<div class="upd-notes">${esc(notes)}</div>` : ''}
+     <div class="m-tip">${
+       canInstall
+         ? `下载约 ${esc(sizeMb || '32 MB')}，完成后按系统提示安装；会保留原有数据。`
+         : '网页版：在发布页下载新版 Android 安装包，或重新拉取仓库代码。'
+     }</div>
+     <div class="m-actions">
+       <button class="btn btn-ghost" data-act="close-modal">稍后</button>
+       ${
+         canInstall
+           ? `<button class="btn btn-primary" id="upd-go">下载并安装</button>`
+           : `<a class="btn btn-primary" href="${GH_RELEASES_PAGE}" target="_blank" rel="noopener">前往下载</a>`
+       }
+     </div>`
+  );
+  const go = document.getElementById('upd-go');
+  if (go) go.onclick = () => startUpdate(latest, apk, bridge);
+};
+
+function startUpdate(version, apk, bridge) {
+  openModal(
+    `<h3>正在更新到 v${esc(version)}</h3>
+     <div class="upd-bar"><i id="upd-fill"></i></div>
+     <div class="upd-pct" id="upd-pct">准备下载…</div>
+     <div class="m-tip">下载完成后会弹出系统安装界面，点「更新 / 安装」即可；数据不会丢。</div>
+     <div class="m-actions"><button class="btn btn-ghost" data-act="close-modal">隐藏</button></div>`
+  );
+  const setBar = (p) => {
+    const f = document.getElementById('upd-fill');
+    if (f) f.style.width = Math.max(0, Math.min(100, p)) + '%';
+  };
+  const poll = setInterval(async () => {
+    try {
+      const p = await bridge('progress');
+      if (p && p.state === 'downloading') {
+        setBar(p.percent || 0);
+        const r = document.getElementById('upd-pct');
+        if (r) {
+          const got = p.total ? `（${(p.received / 1048576).toFixed(1)} / ${(p.total / 1048576).toFixed(1)} MB）` : '';
+          r.textContent = `下载中 ${p.percent || 0}%${got}`;
+        }
+      }
+    } catch (e) {
+      /* ignore */
+    }
+  }, 350);
+  bridge('install', { url: apk.browser_download_url })
+    .then(() => {
+      clearInterval(poll);
+      setBar(100);
+      const r = document.getElementById('upd-pct');
+      if (r) r.textContent = '下载完成，已打开系统安装界面';
+      setTimeout(() => {
+        if (document.querySelector('.modal .upd-bar')) closeModal();
+        toast('更新包已下载，请在系统界面完成安装');
+      }, 700);
+    })
+    .catch((e) => {
+      clearInterval(poll);
+      const msg = (e && e.message) || String(e);
+      openModal(
+        `<h3>更新失败</h3>
+         <div class="upd-msg">${esc(msg)}</div>
+         <div class="m-actions">
+           <button class="btn btn-ghost" data-act="close-modal">关闭</button>
+           <button class="btn btn-primary" id="upd-retry">重试</button>
+         </div>`
+      );
+      const r = document.getElementById('upd-retry');
+      if (r) r.onclick = () => startUpdate(version, apk, bridge);
+    });
+}
 
 /* ---------------- actions ---------------- */
 actions['close-modal'] = () => closeModal();

@@ -30,6 +30,7 @@
 - **多团管理**：顶栏切换团（底部抽屉，附成员数）；开新团、修改团名、删除此团
 - **删除**：删除赛季、删除本季名单、删除成员档案（均有二次确认）
 - **备份**：整库 JSON 导出 / 导入（换手机、清数据前先导出）
+- **应用内更新**：赛季页 / 欢迎页底部「检查更新」→ 查询 GitHub Releases 最新版本 → 有新版本时展示更新说明；Android App 内直接下载 APK（带进度条）并拉起系统安装器，安装后数据保留；网页版给出「前往下载」跳到发布页
 - **适配**：手机网页与 Android App 同一套代码；Android 端支持系统返回手势、状态栏/手势条安全区、自绘启动图标与闪屏
 
 ## 下载安装（Android）
@@ -77,8 +78,8 @@ cp keystore.properties.example keystore.properties   # 填 keystore 路径与密
 
 | 脚本 | 覆盖 | 最近一次 |
 | --- | --- | --- |
-| `node tools/selftest_store.mjs` | 数据层业务逻辑 + OCR 候选筛选（mock 文本块 + ML Kit 噪声场景） | 97 PASS |
-| `python3 tools/e2e_ui_client.py` | 手机视口整条链路（建团 → 建档 → 对比 → 关联 → 改名 → 备注 → 备份 → 多团 → 赛季备注/删除）+ 桌面 PP-OCR 识别 | 65 PASS |
+| `node tools/selftest_store.mjs` | 版本号三处一致 + 数据层业务逻辑 + OCR 候选筛选（mock 文本块 + ML Kit 噪声场景） | 99 PASS |
+| `python3 tools/e2e_ui_client.py` | 手机视口整条链路（建团 → 建档 → 对比 → 关联 → 改名 → 备注 → 备份 → 多团 → 赛季备注/删除 → 检查更新）+ 原生更新桥 mock（进度轮询/调起安装）+ 桌面 PP-OCR 识别 | 77 PASS |
 | `python3 tools/android_picker_test.py` | 模拟器：切换团 / 关联成员的自定义选择器 | 12 PASS |
 | `python3 tools/android_season_test.py` | 模拟器：赛季备注、删除赛季、删除团 | 12 PASS |
 | `python3 tools/android_back_test.py` | 模拟器：系统返回手势 | 6 PASS |
@@ -87,6 +88,7 @@ cp keystore.properties.example keystore.properties   # 填 keystore 路径与密
 - 网页测试依赖 Playwright（用系统 Chrome）：`pip install playwright pillow`；跑之前先 `./start.sh`
 - Android 测试依赖模拟器 / 真机 + adb：脚本按 macOS 的 `~/Library/Android/sdk` 找 adb 与 APK，别的平台改 `tools/android_smoke.py` 顶部常量；`TUANBU_APK=/path/to.apk` 可指定要装的包（例如验 Release 包）
 - `tools/make_mock.py` 生成测试用模拟截图（Pillow）；`tools/make_icons.py` 生成启动图标 / 闪屏 / README 的 logo 预览（Chrome + 系统宋体）
+- 发版时三处版本号要一致：`client/www/js/app.js` 的 `APP_VERSION`、`client/package.json` 的 `version`、`client/android/app/build.gradle` 的 `versionName`（`selftest_store.mjs` 会校验）；Android 还要递增 `versionCode`
 
 ## 技术要点
 
@@ -112,6 +114,7 @@ cp keystore.properties.example keystore.properties   # 填 keystore 路径与密
 - 原生 `<select>` 全部替换成自定义选择器（手机底部抽屉 / 桌面居中卡片），Android WebView 里不再弹系统弹窗：切换团、关联成员、手动配对、加入赛季
 - 安全区：Capacitor SystemBars 在 edge-to-edge 下注入 `--safe-area-inset-*`，CSS 用 `--safe-top / --safe-bottom` 适配状态栏与手势条
 - 系统返回手势：`MainActivity` 用 `OnBackPressedDispatcher`，WebView 有历史就 `goBack()`（hash 路由），没有才交给系统退出
+- 应用内更新：`UpdaterPlugin.java`（Capacitor 原生插件）——只接受本仓库 Release 的 https 地址，跟随重定向下载 APK 到 `cacheDir/updates/`，校验 packageName 后经 FileProvider 拉起系统安装器；JS 轮询 `progress()` 更新进度条；Android 8+ 自动跳转「安装未知应用」授权页；网页版没有该插件，按钮变为跳转发布页
 - 名册在 ≤640px 宽度下改为卡片列表（长名字不换行）；顶栏/侧栏在窄屏折叠
 
 **数据模型**
@@ -138,7 +141,7 @@ client/
     js/names.js store.js ppocr.js ocr.js app.js
     models/               PP-OCRv6 模型（det / rec / 字典）
     vendor/ort/           onnxruntime-web（wasm-only）
-  android/                Capacitor 8 Android 工程（MainActivity.java 管返回手势）
+  android/                Capacitor 8 Android 工程（MainActivity.java 管返回手势，UpdaterPlugin.java 管应用内更新）
   capacitor.config.json  package.json
 data/mock/                测试用模拟截图（S1–S4.png）+ OCR 文本块 fixture（blocks_*.json）
 docs/screenshots/         README 截图 + logo 预览
@@ -149,6 +152,7 @@ start.sh                  本地静态服务（默认 8016）
 ## 隐私与声明
 
 - 所有数据（团、赛季、成员、备注、截图）只保存在本机浏览器 / 手机的 IndexedDB 里，不上传任何服务器；OCR 模型与推理文件都在本地，断网可用
+- 唯一的联网行为：你主动点「检查更新」时，才会请求 GitHub API（`api.github.com` 的 Releases 接口），App 版再从 GitHub 下载新版 APK；不点就不发任何请求，也没有统计/埋点
 - 本项目为个人项目，与网易 / 《率土之滨》官方无关
 - 第三方组件：PaddleOCR PP-OCRv6 模型（Apache-2.0）、onnxruntime-web（MIT）、Capacitor（MIT）
 

@@ -34,6 +34,18 @@ async function expectReject(fn, label) {
 }
 
 async function main() {
+  /* ================= 版本号一致性（发版前防漂移） ================= */
+  console.log('\n[版本] app.js / package.json / build.gradle 版本号一致');
+  {
+    const appSrc = fs.readFileSync(path.join(WWW, 'app.js'), 'utf8');
+    const pkgVer = JSON.parse(fs.readFileSync(path.join(ROOT, 'client', 'package.json'), 'utf8')).version;
+    const gradleSrc = fs.readFileSync(path.join(ROOT, 'client', 'android', 'app', 'build.gradle'), 'utf8');
+    const va = (appSrc.match(/const APP_VERSION = '([^']+)'/) || [])[1];
+    const vg = (gradleSrc.match(/versionName\s+"([^"]+)"/) || [])[1];
+    check(!!va && va === pkgVer && vg === pkgVer, 'APP_VERSION / package.json / build.gradle versionName 三处一致', `${va} / ${pkgVer} / ${vg}`);
+    check(/versionCode\s+\d+/.test(gradleSrc), 'build.gradle 有 versionCode', '');
+  }
+
   /* ================= 0. OCR 候选筛选一致性 ================= */
   console.log('\n[0] OCR 候选筛选：JS 输出 vs 期望候选（data/mock/blocks_*.json）');
   for (const s of ['S1', 'S2', 'S3', 'S4']) {
