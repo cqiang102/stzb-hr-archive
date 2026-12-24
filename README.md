@@ -10,6 +10,8 @@
 | ![欢迎](docs/screenshots/welcome.png) | ![赛季列表](docs/screenshots/seasons.png) | ![赛季对比](docs/screenshots/season-detail.png) |
 | **成员名册** | **成员档案** | **切换团（自定义底部抽屉）** |
 | ![成员名册](docs/screenshots/roster.png) | ![成员档案](docs/screenshots/member.png) | ![切换团](docs/screenshots/group-picker.png) |
+| **检查更新（从 GitHub Releases）** | **安装完成** | |
+| ![检查更新](docs/screenshots/update-available.png) | ![安装完成](docs/screenshots/update-installed.png) | |
 
 ## 为什么做这个
 
@@ -79,7 +81,7 @@ cp keystore.properties.example keystore.properties   # 填 keystore 路径与密
 | 脚本 | 覆盖 | 最近一次 |
 | --- | --- | --- |
 | `node tools/selftest_store.mjs` | 版本号三处一致 + 数据层业务逻辑 + OCR 候选筛选（mock 文本块 + ML Kit 噪声场景） | 99 PASS |
-| `python3 tools/e2e_ui_client.py` | 手机视口整条链路（建团 → 建档 → 对比 → 关联 → 改名 → 备注 → 备份 → 多团 → 赛季备注/删除 → 检查更新）+ 原生更新桥 mock（进度轮询/调起安装）+ 桌面 PP-OCR 识别 | 77 PASS |
+| `python3 tools/e2e_ui_client.py` | 手机视口整条链路（建团 → 建档 → 对比 → 关联 → 改名 → 备注 → 备份 → 多团 → 赛季备注/删除 → 检查更新）+ 原生更新桥 mock（进度轮询/主备地址/调起安装）+ 桌面 PP-OCR 识别 | 78 PASS |
 | `python3 tools/android_picker_test.py` | 模拟器：切换团 / 关联成员的自定义选择器 | 12 PASS |
 | `python3 tools/android_season_test.py` | 模拟器：赛季备注、删除赛季、删除团 | 12 PASS |
 | `python3 tools/android_back_test.py` | 模拟器：系统返回手势 | 6 PASS |
@@ -88,6 +90,7 @@ cp keystore.properties.example keystore.properties   # 填 keystore 路径与密
 - 网页测试依赖 Playwright（用系统 Chrome）：`pip install playwright pillow`；跑之前先 `./start.sh`
 - Android 测试依赖模拟器 / 真机 + adb：脚本按 macOS 的 `~/Library/Android/sdk` 找 adb 与 APK，别的平台改 `tools/android_smoke.py` 顶部常量；`TUANBU_APK=/path/to.apk` 可指定要装的包（例如验 Release 包）
 - `tools/make_mock.py` 生成测试用模拟截图（Pillow）；`tools/make_icons.py` 生成启动图标 / 闪屏 / README 的 logo 预览（Chrome + 系统宋体）
+- 发版时另做一次真实更新链路实测：模拟器装同签名的旧版包（0.9.9）→ 点「检查更新」拿到真实 Release → 授权「安装未知应用」→ 下载 APK → 系统安装器 → 更新为 1.1.0（11 项检查全过）
 - 发版时三处版本号要一致：`client/www/js/app.js` 的 `APP_VERSION`、`client/package.json` 的 `version`、`client/android/app/build.gradle` 的 `versionName`（`selftest_store.mjs` 会校验）；Android 还要递增 `versionCode`
 
 ## 技术要点
