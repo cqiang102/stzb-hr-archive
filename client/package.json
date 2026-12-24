@@ -1,0 +1,18 @@
+{
+  "name": "stzb-hr-archive",
+  "version": "1.0.0",
+  "private": true,
+  "description": "率土人事档案 —— 率土之滨同盟成员档案（纯客户端 Web + Android App，离线 OCR）",
+  "scripts": {
+    "sync": "cap sync android",
+    "build:apk": "cd android && ./gradlew assembleDebug",
+    "build:apk:release": "cd android && ./gradlew assembleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^8.7.2",
+    "@capacitor/core": "^8.7.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^8.7.2"
+  }
+}

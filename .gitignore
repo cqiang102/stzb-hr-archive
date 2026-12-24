@@ -1,0 +1,37 @@
+# ---- 系统 / 编辑器 ----
+.DS_Store
+.idea/
+*.iml
+.vscode/
+
+# ---- Node / 构建产物 ----
+node_modules/
+client/android/build/
+client/android/app/build/
+client/android/.gradle/
+client/android/build.gradle.bak
+dist/
+
+# ---- 签名与本地配置（不要提交）----
+client/android/keystore.properties
+client/android/keystore/
+*.jks
+*.keystore
+client/android/local.properties
+
+# ---- Capacitor 生成物（npx cap sync android 会重建；client/android/.gitignore 里亦有覆盖）----
+client/android/app/src/main/assets/public/
+client/android/app/src/main/assets/capacitor.config.json
+client/android/app/src/main/assets/capacitor.plugins.json
+client/android/app/src/main/res/xml/config.xml
+client/android/capacitor-cordova-android-plugins/
+
+# ---- 本地工作目录 / 测试产物 / 隐私数据（不入库）----
+.workbuddy/
+data/shots/
+data/real/
+*.miora
+
+# ---- Python ----
+__pycache__/
+*.pyc
